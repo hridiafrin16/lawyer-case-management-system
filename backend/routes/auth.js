@@ -44,7 +44,47 @@ router.post("/change-password", requireAuth, (req, res) => {
 });
 
 router.get("/me", requireAuth, (req, res) => {
-  res.json({ user: req.user });
+  const user = db
+    .prepare("SELECT id, name, email, role FROM users WHERE id = ?")
+    .get(req.user.id);
+  if (!user) {
+    return res.status(404).json({ error: "User not found" });
+  }
+  res.json({ user });
+});
+
+router.put("/me", requireAuth, (req, res) => {
+  const rawName = req.body?.name;
+  if (typeof rawName !== "string") {
+    return res.status(400).json({ error: "Name is required" });
+  }
+  const trimmedName = rawName.trim();
+  if (!trimmedName) {
+    return res.status(400).json({ error: "Name cannot be empty" });
+  }
+  if (trimmedName.length > 100) {
+    return res.status(400).json({ error: "Name must be 100 characters or fewer" });
+  }
+
+  const existing = db
+    .prepare("SELECT id FROM users WHERE id = ?")
+    .get(req.user.id);
+  if (!existing) {
+    return res.status(404).json({ error: "User not found" });
+  }
+
+  db.prepare("UPDATE users SET name = ? WHERE id = ?").run(
+    trimmedName,
+    req.user.id
+  );
+  const updatedUser = db
+    .prepare("SELECT id, name, email, role FROM users WHERE id = ?")
+    .get(req.user.id);
+
+  res.json({
+    message: "Profile updated successfully",
+    user: updatedUser,
+  });
 });
 
 export default router;
