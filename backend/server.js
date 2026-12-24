@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import "dotenv/config";
-import "./db.js"; // initializes DB + seed user
+import { initDatabase } from "./db.js";
 
 import authRoutes from "./routes/auth.js";
 import clientRoutes from "./routes/clients.js";
@@ -18,12 +18,14 @@ const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
-app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(null, false);
-  },
-}));
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      return callback(null, false);
+    },
+  })
+);
 app.use(express.json());
 
 app.use("/api/auth", authRoutes);
@@ -37,13 +39,16 @@ app.use("/api/reports", reportRoutes);
 
 app.get("/api/health", (req, res) => res.json({ status: "ok" }));
 
-// Basic error handler (e.g. multer file errors)
+// Basic error handler (e.g. multer file errors, async route errors)
 app.use((err, req, res, next) => {
   console.error(err);
   res.status(400).json({ error: err.message || "Something went wrong" });
 });
 
 const PORT = Number(process.env.PORT) || 4000;
+
+await initDatabase();
+
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Case management API listening on port ${PORT}`);
 });

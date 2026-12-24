@@ -1,4 +1,4 @@
-import db from "../db.js";
+import { getAll } from "../db.js";
 
 function localDateString(date = new Date()) {
   const year = date.getFullYear();
@@ -13,15 +13,15 @@ function addDays(dateString, days) {
   return localDateString(date);
 }
 
-const hearingRows = db.prepare(
-  `SELECT hearings.id, hearings.case_id, cases.case_number, clients.name AS client_name,
-          hearings.hearing_date, hearings.hearing_time, hearings.purpose, hearings.outcome,
-          hearings.next_hearing_date, cases.court_name
-   FROM hearings
-   JOIN cases ON hearings.case_id = cases.id
-   JOIN clients ON cases.client_id = clients.id
-   ORDER BY hearings.hearing_date, hearings.hearing_time IS NULL, hearings.hearing_time`
-);
+const HEARING_ROWS_SQL = `
+  SELECT hearings.id, hearings.case_id, cases.case_number, clients.name AS client_name,
+         hearings.hearing_date, hearings.hearing_time, hearings.purpose, hearings.outcome,
+         hearings.next_hearing_date, cases.court_name
+  FROM hearings
+  JOIN cases ON hearings.case_id = cases.id
+  JOIN clients ON cases.client_id = clients.id
+  ORDER BY hearings.hearing_date, (hearings.hearing_time IS NULL), hearings.hearing_time
+`;
 
 function classifyHearing(hearing, today, now) {
   const completed = Boolean(hearing.outcome?.trim() || hearing.next_hearing_date);
@@ -37,11 +37,12 @@ function classifyHearing(hearing, today, now) {
   return null;
 }
 
-export function getHearingReminders() {
+export async function getHearingReminders() {
   const nowDate = new Date();
   const today = localDateString(nowDate);
   const now = `${String(nowDate.getHours()).padStart(2, "0")}:${String(nowDate.getMinutes()).padStart(2, "0")}`;
-  const reminders = hearingRows.all().flatMap((hearing) => {
+  const rows = await getAll(HEARING_ROWS_SQL);
+  const reminders = rows.flatMap((hearing) => {
     const status = classifyHearing(hearing, today, now);
     return status ? [{ ...hearing, reminderStatus: status }] : [];
   });
@@ -53,17 +54,19 @@ export function getHearingReminders() {
   };
   return {
     ...grouped,
-    counts: Object.fromEntries(Object.entries(grouped).map(([key, items]) => [key, items.length])),
+    counts: Object.fromEntries(
+      Object.entries(grouped).map(([key, items]) => [key, items.length])
+    ),
   };
 }
 
-const paymentRows = db.prepare(
-  `SELECT payments.*, clients.name AS client_name, cases.case_number
-   FROM payments
-   JOIN clients ON payments.client_id = clients.id
-   LEFT JOIN cases ON payments.case_id = cases.id
-   ORDER BY payments.created_at DESC`
-);
+const PAYMENT_ROWS_SQL = `
+  SELECT payments.*, clients.name AS client_name, cases.case_number
+  FROM payments
+  JOIN clients ON payments.client_id = clients.id
+  LEFT JOIN cases ON payments.case_id = cases.id
+  ORDER BY payments.created_at DESC
+`;
 
 export function getPaymentStatus(payment, today = localDateString()) {
   const due = Number(payment.amount_due || 0);
@@ -77,8 +80,9 @@ export function getPaymentStatus(payment, today = localDateString()) {
   return status;
 }
 
-export function getOutstandingPayments() {
-  return paymentRows.all()
+export async function getOutstandingPayments() {
+  const rows = await getAll(PAYMENT_ROWS_SQL);
+  return rows
     .map((payment) => ({
       ...payment,
       remaining: Number(payment.amount_due || 0) - Number(payment.amount_paid || 0),
@@ -88,8 +92,9 @@ export function getOutstandingPayments() {
     .sort((a, b) => b.remaining - a.remaining);
 }
 
-export function getPaymentSummary() {
-  const payments = paymentRows.all().map((payment) => ({
+export async function getPaymentSummary() {
+  const rows = await getAll(PAYMENT_ROWS_SQL);
+  const payments = rows.map((payment) => ({
     ...payment,
     amount_due: Number(payment.amount_due || 0),
     amount_paid: Number(payment.amount_paid || 0),

@@ -3,7 +3,7 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
-import db from "../db.js";
+import { asyncHandler, getAll, getOne, run } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { selectDocumentsDirectory } from "../storagePaths.js";
 
@@ -34,39 +34,52 @@ const upload = multer({
 const router = express.Router();
 router.use(requireAuth);
 
-router.get("/case/:caseId", (req, res) => {
-  const rows = db
-    .prepare("SELECT * FROM documents WHERE case_id = ? ORDER BY uploaded_at DESC")
-    .all(req.params.caseId);
-  res.json(rows);
-});
+router.get(
+  "/case/:caseId",
+  asyncHandler(async (req, res) => {
+    const rows = await getAll(
+      "SELECT * FROM documents WHERE case_id = $1 ORDER BY uploaded_at DESC",
+      [req.params.caseId]
+    );
+    res.json(rows);
+  })
+);
 
-router.post("/case/:caseId", upload.single("file"), (req, res) => {
-  if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-  const { doc_type } = req.body;
-  const result = db
-    .prepare(
-      "INSERT INTO documents (case_id, file_name, stored_name, doc_type) VALUES (?, ?, ?, ?)"
-    )
-    .run(req.params.caseId, req.file.originalname, req.file.filename, doc_type || "General");
-  res
-    .status(201)
-    .json(db.prepare("SELECT * FROM documents WHERE id = ?").get(result.lastInsertRowid));
-});
+router.post(
+  "/case/:caseId",
+  upload.single("file"),
+  asyncHandler(async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+    const { doc_type } = req.body;
+    const { rows } = await run(
+      `INSERT INTO documents (case_id, file_name, stored_name, doc_type)
+       VALUES ($1, $2, $3, $4)
+       RETURNING *`,
+      [req.params.caseId, req.file.originalname, req.file.filename, doc_type || "General"]
+    );
+    res.status(201).json(rows[0]);
+  })
+);
 
-router.get("/download/:id", (req, res) => {
-  const doc = db.prepare("SELECT * FROM documents WHERE id = ?").get(req.params.id);
-  if (!doc) return res.status(404).json({ error: "Document not found" });
-  res.download(path.join(uploadDir, doc.stored_name), doc.file_name);
-});
+router.get(
+  "/download/:id",
+  asyncHandler(async (req, res) => {
+    const doc = await getOne("SELECT * FROM documents WHERE id = $1", [req.params.id]);
+    if (!doc) return res.status(404).json({ error: "Document not found" });
+    res.download(path.join(uploadDir, doc.stored_name), doc.file_name);
+  })
+);
 
-router.delete("/:id", (req, res) => {
-  const doc = db.prepare("SELECT * FROM documents WHERE id = ?").get(req.params.id);
-  if (!doc) return res.status(404).json({ error: "Document not found" });
-  const filePath = path.join(uploadDir, doc.stored_name);
-  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-  db.prepare("DELETE FROM documents WHERE id = ?").run(req.params.id);
-  res.json({ message: "Document deleted" });
-});
+router.delete(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const doc = await getOne("SELECT * FROM documents WHERE id = $1", [req.params.id]);
+    if (!doc) return res.status(404).json({ error: "Document not found" });
+    const filePath = path.join(uploadDir, doc.stored_name);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    await run("DELETE FROM documents WHERE id = $1", [req.params.id]);
+    res.json({ message: "Document deleted" });
+  })
+);
 
 export default router;
