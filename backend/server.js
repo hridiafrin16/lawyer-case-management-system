@@ -13,10 +13,17 @@ import noteRoutes from "./routes/notes.js";
 import reportRoutes from "./routes/reports.js";
 
 const app = express();
-const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173")
+const defaultAllowedOrigins = [
+  "http://localhost:5173",
+  "https://name-lawyer-case-management-frontend.onrender.com",
+];
+const envAllowedOrigins = (process.env.CORS_ORIGIN || "")
   .split(",")
-  .map((origin) => origin.trim())
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
   .filter(Boolean);
+const allowedOrigins = Array.from(
+  new Set([...defaultAllowedOrigins, ...envAllowedOrigins])
+);
 
 app.use(
   cors({
